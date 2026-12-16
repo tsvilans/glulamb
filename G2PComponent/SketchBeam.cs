@@ -133,11 +133,11 @@ namespace G2PComponents
         }
 
         /// <summary>
-        /// The section's Y-axis at the start of a centreline, by default:
-        /// straight and vertical: +Y; straight: up (+Z); planar: in the curve's plane, as up
+        /// The section's Y-axis at the start of a centreline, by default,
+        /// relative to a construction plane: straight along its Z: its +Y; straight: its +Z (up); planar: in the curve's plane, as up
         /// as it gets along the curve; double-curved: up at the start.
         /// </summary>
-        public static Vector3d DefaultStartY(Curve curve, double tolerance)
+        public static Vector3d DefaultStartY(Curve curve, Plane cplane, double tolerance)
         {
             var t0 = curve.Domain.Min;
             var tangent = curve.TangentAt(t0);
@@ -147,14 +147,14 @@ namespace G2PComponents
                 // Y = T x N: choose the side of N that points Y up the most along the curve
                 var n = plane.Normal;
                 double up = curve.DivideByCount(16, true)
-                    .Sum(t => Vector3d.CrossProduct(curve.TangentAt(t), n) * Vector3d.ZAxis);
-                if (up < -tolerance || (Math.Abs(up) <= tolerance && n * Vector3d.ZAxis < 0))
+                    .Sum(t => Vector3d.CrossProduct(curve.TangentAt(t), n) * cplane.ZAxis);
+                if (up < -tolerance || (Math.Abs(up) <= tolerance && n * cplane.ZAxis < 0))
                     n.Reverse();
 
                 return Vector3d.CrossProduct(tangent, n);
             }
 
-            return Perpendicular(tangent, tangent.IsParallelTo(Vector3d.ZAxis, 1e-3) != 0 ? Vector3d.YAxis : Vector3d.ZAxis);
+            return Perpendicular(tangent, tangent.IsParallelTo(cplane.ZAxis, 1e-3) != 0 ? cplane.YAxis : cplane.ZAxis);
         }
 
         /// <summary>

@@ -1,6 +1,7 @@
 using Rhino;
 using Rhino.Commands;
 using Rhino.DocObjects;
+using Rhino.Geometry;
 using Rhino.Input;
 using Rhino.Input.Custom;
 
@@ -9,6 +10,7 @@ namespace G2PComponents.Commands
     /// <summary>
     /// Make beams from centrelines: pick curves, give a section (45x95, or a preset). Each beam
     /// gets the next ID from the document's beam counter. The picked curve becomes the beam's Axis.
+    /// The default orientation follows the active viewport's construction plane.
     /// </summary>
     public class MakeBeamCommand : Command
     {
@@ -41,6 +43,7 @@ namespace G2PComponents.Commands
                 return Result.Cancel;
 
             double tolerance = doc.ModelAbsoluteTolerance;
+            var cplane = doc.Views.ActiveView?.ActiveViewport.ConstructionPlane() ?? Plane.WorldXY;
             int made = 0;
 
             foreach (var objRef in objRefs)
@@ -49,7 +52,7 @@ namespace G2PComponents.Commands
                 if (curve == null) continue;
 
                 var id = SketchBeam.NextId(doc);
-                var startY = SketchBeam.DefaultStartY(curve, tolerance);
+                var startY = SketchBeam.DefaultStartY(curve, cplane, tolerance);
 
                 var beam = SketchBeam.Build(doc, id, curve, startY, width, height, out var brep, out var error);
                 if (beam == null || brep == null)
