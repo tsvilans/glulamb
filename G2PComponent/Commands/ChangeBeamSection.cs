@@ -12,6 +12,7 @@ namespace G2PComponents.Commands
     /// Give sketched beams (MakeBeam) a new section and rebuild their Breps. The beam keeps its
     /// ID; the label's Y-axis keeps the orientation. The Brep follows the Axis as it is now, so
     /// Enter (same section) rebuilds a beam after its centreline was edited.
+    /// PlanarCurves switches beams on planar curves between the curve's plane and its normal.
     /// </summary>
     public class ChangeBeamSectionCommand : Command
     {
@@ -49,7 +50,8 @@ namespace G2PComponents.Commands
                 return Result.Nothing;
             }
 
-            if (!SketchBeam.GetSection(doc, beams[0].TypeID.Substring(1), out int width, out int height))
+            var planar = PlanarMode.Keep;
+            if (!SketchBeam.GetSection(doc, beams[0].TypeID.Substring(1), [PlanarMode.Keep, PlanarMode.InPlane, PlanarMode.Normal], ref planar, out int width, out int height))
                 return Result.Cancel;
 
             var oldTypes = beams.Select(c => c.ComponentType).GroupBy(t => t.TypeID).Select(g => g.First()).ToList();
@@ -57,7 +59,7 @@ namespace G2PComponents.Commands
             int changed = 0;
             foreach (var component in beams)
             {
-                if (Rebuild(doc, component, width, height))
+                if (Rebuild(doc, component, planar, width, height))
                     changed++;
             }
 
@@ -69,7 +71,7 @@ namespace G2PComponents.Commands
             return changed > 0 ? Result.Success : Result.Failure;
         }
 
-        private static bool Rebuild(RhinoDoc doc, IComponent component, int width, int height)
+        private static bool Rebuild(RhinoDoc doc, IComponent component, PlanarMode mode, int width, int height)
         {
             var id = component.ShortName;
             var axis = SketchBeam.GetAxis(component, doc)?.DuplicateCurve();
@@ -79,7 +81,15 @@ namespace G2PComponents.Commands
                 return false;
             }
 
-            var beam = SketchBeam.Build(doc, id, axis, component.Plane.YAxis, width, height, out var brep, out var error);
+            double tolerance = doc.ModelAbsoluteTolerance;
+            var orientation = SketchBeam.LabelOrientation(axis, component.Plane, tolerance);
+
+            // Switch a planar curve's orientation only if it isn't that way already
+            if (mode != PlanarMode.Keep && SketchBeam.TryGetCurvePlane(axis, tolerance, out _)
+                && orientation is GluLamb.PlanarOrientation != (mode == PlanarMode.InPlane))
+                orientation = SketchBeam.DefaultOrientation(axis, SketchBeam.ActiveCPlane(doc), mode, tolerance);
+
+            var beam = SketchBeam.Build(doc, id, axis, orientation, width, height, out var brep, out var error);
             if (beam == null || brep == null)
             {
                 RhinoApp.WriteLine(error);

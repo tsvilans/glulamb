@@ -1,7 +1,6 @@
 using Rhino;
 using Rhino.Commands;
 using Rhino.DocObjects;
-using Rhino.Geometry;
 using Rhino.Input;
 using Rhino.Input.Custom;
 
@@ -10,7 +9,8 @@ namespace G2PComponents.Commands
     /// <summary>
     /// Make beams from centrelines: pick curves, give a section (45x95, or a preset). Each beam
     /// gets the next ID from the document's beam counter. The picked curve becomes the beam's Axis.
-    /// The default orientation follows the active viewport's construction plane.
+    /// The default orientation follows the active viewport's construction plane. On
+    /// planar curves the section lies in the curve's plane, or along its normal (PlanarCurves).
     /// </summary>
     public class MakeBeamCommand : Command
     {
@@ -39,11 +39,11 @@ namespace G2PComponents.Commands
 
             var objRefs = go.Objects();
 
-            if (!SketchBeam.GetSection(doc, SketchBeam.LastSection, out int width, out int height))
+            if (!SketchBeam.GetSection(doc, SketchBeam.LastSection, [PlanarMode.InPlane, PlanarMode.Normal], ref SketchBeam.LastPlanarMode, out int width, out int height))
                 return Result.Cancel;
 
             double tolerance = doc.ModelAbsoluteTolerance;
-            var cplane = doc.Views.ActiveView?.ActiveViewport.ConstructionPlane() ?? Plane.WorldXY;
+            var cplane = SketchBeam.ActiveCPlane(doc);
             int made = 0;
 
             foreach (var objRef in objRefs)
@@ -52,9 +52,9 @@ namespace G2PComponents.Commands
                 if (curve == null) continue;
 
                 var id = SketchBeam.NextId(doc);
-                var startY = SketchBeam.DefaultStartY(curve, cplane, tolerance);
+                var orientation = SketchBeam.DefaultOrientation(curve, cplane, SketchBeam.LastPlanarMode, tolerance);
 
-                var beam = SketchBeam.Build(doc, id, curve, startY, width, height, out var brep, out var error);
+                var beam = SketchBeam.Build(doc, id, curve, orientation, width, height, out var brep, out var error);
                 if (beam == null || brep == null)
                 {
                     RhinoApp.WriteLine(error);

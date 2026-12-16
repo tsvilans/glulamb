@@ -14,6 +14,12 @@ using Rhino.Input.Custom;
 namespace G2PComponents
 {
     /// <summary>
+    /// Where the section's Y-axis goes on a planar curve: in the curve's plane
+    /// (PlanarOrientation), or along the plane's normal. Keep: as the beam's label has it.
+    /// </summary>
+    public enum PlanarMode { InPlane, Normal, Keep }
+
+    /// <summary>
     /// Beams sketched from centrelines (MakeBeam, ChangeBeamSection). A beam is a component of
     /// type B{w}x{h} ("B45x95 - Beam 45x95") with the centreline on Axis and the body on
     /// Geometry. The label plane holds the orientation: X along the axis at its start, Y along
@@ -33,6 +39,7 @@ namespace G2PComponents
         };
 
         public static string LastSection = "45x95";
+        public static PlanarMode LastPlanarMode = PlanarMode.InPlane;
 
         private static readonly Regex SectionPattern = new Regex(@"^\s*B?\s*(\d+(?:[.,]\d+)?)\s*[xX*]\s*(\d+(?:[.,]\d+)?)\s*$");
         private static readonly Regex TypePattern = new Regex(@"^B\d+x\d+$");
@@ -70,8 +77,9 @@ namespace G2PComponents
 
         /// <summary>
         /// Ask for a section: type it in or pick a preset. Enter keeps the default.
+        /// The PlanarCurves option sets the orientation on planar curves, one of the given modes.
         /// </summary>
-        public static bool GetSection(RhinoDoc doc, string defaultSection, out int width, out int height)
+        public static bool GetSection(RhinoDoc doc, string defaultSection, PlanarMode[] modes, ref PlanarMode mode, out int width, out int height)
         {
             width = height = 0;
 
@@ -83,20 +91,32 @@ namespace G2PComponents
                     options.Add(typeId.Substring(1));
             }
 
-            var gs = new GetString();
-            gs.SetCommandPrompt("Section (width x height)");
-            gs.SetDefaultString(defaultSection);
-            gs.AcceptNothing(true);
-            foreach (var option in options)
-                gs.AddOption($"B{option}");
+            string text;
+            while (true)
+            {
+                var gs = new GetString();
+                gs.SetCommandPrompt("Section (width x height)");
+                gs.SetDefaultString(defaultSection);
+                gs.AcceptNothing(true);
+                int modeOption = gs.AddOptionList("PlanarCurves", modes.Select(m => m.ToString()), Array.IndexOf(modes, mode));
+                foreach (var option in options)
+                    gs.AddOption($"B{option}");
 
-            var res = gs.Get();
-            if (gs.CommandResult() != Rhino.Commands.Result.Success)
-                return false;
+                var res = gs.Get();
+                if (gs.CommandResult() != Rhino.Commands.Result.Success)
+                    return false;
 
-            string text = res == Rhino.Input.GetResult.Option ? gs.Option().EnglishName
-                : res == Rhino.Input.GetResult.Nothing ? defaultSection
-                : gs.StringResult();
+                if (res == Rhino.Input.GetResult.Option && gs.OptionIndex() == modeOption)
+                {
+                    mode = modes[gs.Option().CurrentListOptionIndex];
+                    continue;
+                }
+
+                text = res == Rhino.Input.GetResult.Option ? gs.Option().EnglishName
+                    : res == Rhino.Input.GetResult.Nothing ? defaultSection
+                    : gs.StringResult();
+                break;
+            }
 
             if (!TryParseSection(text, out width, out height))
             {
@@ -133,66 +153,69 @@ namespace G2PComponents
         }
 
         /// <summary>
-        /// The section's Y-axis at the start of a centreline, by default,
-        /// relative to a construction plane: straight along its Z: its +Y; straight: its +Z (up); planar: in the curve's plane, as up
-        /// as it gets along the curve; double-curved: up at the start.
+        /// Orientation of a new beam, relative to a construction plane. Straight: up (the CPlane's
+        /// Z), or its Y for a beam along its Z. Planar: a PlanarOrientation in the curve's plane, on
+        /// the side that points up the most, or the normal of the curve's plane. Double-curved: an
+        /// RMF that starts up.
         /// </summary>
-        public static Vector3d DefaultStartY(Curve curve, Plane cplane, double tolerance)
+        public static CrossSectionOrientation DefaultOrientation(Curve curve, Plane cplane, PlanarMode mode, double tolerance)
         {
-            var t0 = curve.Domain.Min;
-            var tangent = curve.TangentAt(t0);
-
-            if (!curve.IsLinear(tolerance) && curve.TryGetPlane(out Plane plane, tolerance))
+            if (TryGetCurvePlane(curve, tolerance, out Plane plane))
             {
-                // Y = T x N: choose the side of N that points Y up the most along the curve
-                var n = plane.Normal;
-                double up = curve.DivideByCount(16, true)
-                    .Sum(t => Vector3d.CrossProduct(curve.TangentAt(t), n) * cplane.ZAxis);
-                if (up < -tolerance || (Math.Abs(up) <= tolerance && n * cplane.ZAxis < 0))
-                    n.Reverse();
+                if (mode == PlanarMode.Normal)
+                {
+                    // Towards the CPlane's Z; for a curve plane upright on the CPlane, its Y, then X
+                    double side = new[] { cplane.ZAxis, cplane.YAxis, cplane.XAxis }
+                        .Select(v => v * plane.Normal).First(d => Math.Abs(d) > 1e-3);
+                    return new VectorOrientation(side < 0 ? -plane.Normal : plane.Normal);
+                }
 
-                return Vector3d.CrossProduct(tangent, n);
+                double up = new PlanarOrientation(plane)
+                    .GetOrientations(curve, curve.DivideByCount(16, true)).Sum(y => y * cplane.ZAxis);
+                if (up < -tolerance || (Math.Abs(up) <= tolerance && plane.Normal * cplane.ZAxis < 0))
+                    plane.Flip();
+                return new PlanarOrientation(plane);
             }
 
-            return Perpendicular(tangent, tangent.IsParallelTo(cplane.ZAxis, 1e-3) != 0 ? cplane.YAxis : cplane.ZAxis);
+            var start = curve.TangentAtStart.IsParallelTo(cplane.ZAxis, 1e-3) != 0 ? cplane.YAxis : cplane.ZAxis;
+            return curve.IsLinear(tolerance) ? new VectorOrientation(start) : new RmfOrientation(start);
         }
 
         /// <summary>
-        /// Orientation along the centreline from the section's Y-axis at its start (the label's Y).
-        /// Straight: that vector. Planar, Y in the plane: in the plane all along. Planar, Y across
-        /// the plane: across it all along. Otherwise: RMF from the start.
+        /// Orientation of an existing beam, from its label's Y-axis. For a planar curve: a
+        /// PlanarOrientation in the curve's plane, or its normal if the label's Y is nearer to that.
         /// </summary>
-        public static CrossSectionOrientation Orientation(Curve curve, Vector3d startY, double tolerance)
+        public static CrossSectionOrientation LabelOrientation(Curve curve, Plane label, double tolerance)
         {
-            var tangent = curve.TangentAt(curve.Domain.Min);
-            startY = Perpendicular(tangent, startY);
+            // If the axis was turned onto the label's Y, the old X is across it
+            var y = curve.TangentAtStart.IsParallelTo(label.YAxis, 1e-3) != 0 ? label.XAxis : label.YAxis;
 
-            if (curve.IsLinear(tolerance))
-                return new VectorOrientation(startY);
-
-            if (curve.TryGetPlane(out Plane plane, tolerance))
+            if (TryGetCurvePlane(curve, tolerance, out Plane plane))
             {
-                var n = plane.Normal;
-                double across = startY * n;
+                double across = y * plane.Normal;
+                double along = y * new PlanarOrientation(plane).GetOrientation(curve, curve.Domain.Min);
 
-                if (Math.Abs(across) > Math.Sqrt(0.5))
-                    return new VectorOrientation(across > 0 ? n : -n);
+                if (Math.Abs(across) > Math.Abs(along))
+                    return new VectorOrientation(across < 0 ? -plane.Normal : plane.Normal);
 
-                // PlanarOrientation gives T x N, so N = Y x T (up to its side)
-                if (Vector3d.CrossProduct(startY, tangent) * n < 0) n.Reverse();
-                return new PlanarOrientation(new Plane(plane.Origin, n));
+                if (along < 0) plane.Flip();
+                return new PlanarOrientation(plane);
             }
 
-            return new RmfOrientation(startY);
+            return curve.IsLinear(tolerance) ? new VectorOrientation(y) : new RmfOrientation(y);
         }
 
-        public static Beam MakeBeam(Curve centreline, Vector3d startY, int width, int height, double tolerance) => new Beam
+        /// <summary>
+        /// The plane of a planar curve that isn't straight.
+        /// </summary>
+        public static bool TryGetCurvePlane(Curve curve, double tolerance, out Plane plane)
         {
-            Centreline = centreline,
-            Orientation = Orientation(centreline, startY, tolerance),
-            Width = width,
-            Height = height,
-        };
+            plane = Plane.Unset;
+            return !curve.IsLinear(tolerance) && curve.TryGetPlane(out plane, tolerance);
+        }
+
+        public static Plane ActiveCPlane(RhinoDoc doc) =>
+            doc.Views.ActiveView?.ActiveViewport.ConstructionPlane() ?? Plane.WorldXY;
 
         /// <summary>
         /// Label plane: at the start, X along the axis, Y along the section's height.
@@ -206,7 +229,7 @@ namespace G2PComponents
         /// <summary>
         /// Build a beam and its Brep from a centreline. Null, with a message, if the Brep fails.
         /// </summary>
-        public static Beam? Build(RhinoDoc doc, string id, Curve centreline, Vector3d startY, int width, int height, out Brep? brep, out string? error)
+        public static Beam? Build(RhinoDoc doc, string id, Curve centreline, CrossSectionOrientation orientation, int width, int height, out Brep? brep, out string? error)
         {
             error = null;
             brep = null;
@@ -214,7 +237,7 @@ namespace G2PComponents
             if (HasKinks(centreline, doc.ModelAngleToleranceRadians))
                 RhinoApp.WriteLine($"{id}: the centreline has kinks; the beam goes round them smoothly.");
 
-            var beam = MakeBeam(centreline, startY, width, height, doc.ModelAbsoluteTolerance);
+            var beam = new Beam { Centreline = centreline, Orientation = orientation, Width = width, Height = height };
             try { brep = beam.ToBrep(); }
             catch (Exception e) { error = e.Message; }
 
@@ -253,19 +276,6 @@ namespace G2PComponents
         /// </summary>
         public static Curve GetAxis(IComponent component, RhinoDoc doc) =>
             Utility.GetMember(component, "Axis", doc).OfType<Curve>().FirstOrDefault();
-
-        private static Vector3d Perpendicular(Vector3d tangent, Vector3d v)
-        {
-            tangent.Unitize();
-            var p = v - tangent * (v * tangent);
-            if (p.IsTiny())
-            {
-                p = tangent.IsParallelTo(Vector3d.ZAxis, 1e-3) != 0 ? Vector3d.YAxis : Vector3d.ZAxis;
-                p -= tangent * (p * tangent);
-            }
-            p.Unitize();
-            return p;
-        }
 
         private static bool HasKinks(Curve curve, double angleTolerance)
         {
