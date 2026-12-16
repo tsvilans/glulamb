@@ -1,5 +1,6 @@
 using D2P_Core.Interfaces;
 using D2P_Core.Utility;
+using GluLamb;
 using Rhino;
 using Rhino.Commands;
 using Rhino.DocObjects;
@@ -82,12 +83,12 @@ namespace G2PComponents.Commands
             }
 
             double tolerance = doc.ModelAbsoluteTolerance;
-            var orientation = SketchBeam.LabelOrientation(axis, component.Plane, tolerance);
+            var orientation = CrossSectionOrientation.FromStartPlane(axis, component.Plane, tolerance);
 
             // Switch a planar curve's orientation only if it isn't that way already
-            if (mode != PlanarMode.Keep && SketchBeam.TryGetCurvePlane(axis, tolerance, out _)
-                && orientation is GluLamb.PlanarOrientation != (mode == PlanarMode.InPlane))
-                orientation = SketchBeam.DefaultOrientation(axis, SketchBeam.ActiveCPlane(doc), mode, tolerance);
+            if (mode != PlanarMode.Keep && CrossSectionOrientation.TryGetCurvePlane(axis, tolerance, out _)
+                && orientation is PlanarOrientation != (mode == PlanarMode.InPlane))
+                orientation = CrossSectionOrientation.CreateDefault(axis, SketchBeam.ActiveCPlane(doc), tolerance, mode == PlanarMode.Normal);
 
             var beam = SketchBeam.Build(doc, id, axis, orientation, width, height, out var brep, out var error);
             if (beam == null || brep == null)

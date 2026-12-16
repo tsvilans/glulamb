@@ -1,3 +1,4 @@
+using GluLamb;
 using Rhino;
 using Rhino.Commands;
 using Rhino.DocObjects;
@@ -52,7 +53,7 @@ namespace G2PComponents.Commands
                 if (curve == null) continue;
 
                 var id = SketchBeam.NextId(doc);
-                var orientation = SketchBeam.DefaultOrientation(curve, cplane, SketchBeam.LastPlanarMode, tolerance);
+                var orientation = CrossSectionOrientation.CreateDefault(curve, cplane, tolerance, SketchBeam.LastPlanarMode == PlanarMode.Normal);
 
                 var beam = SketchBeam.Build(doc, id, curve, orientation, width, height, out var brep, out var error);
                 if (beam == null || brep == null)

@@ -78,13 +78,86 @@ namespace GluLamb
 
         public abstract object GetDriver();
 
+        /// <summary>
+        /// The part of a vector perpendicular to the curve, as a unit vector. Throws if the vector
+        /// is zero or parallel to the curve: it gives no section direction there.
+        /// </summary>
         protected Vector3d NormalizeVector(Curve crv, double t, Vector3d v)
         {
             v.Unitize();
             Vector3d tan = crv.TangentAt(t);
             Vector3d xprod = Vector3d.CrossProduct(tan, v);
 
-            return Vector3d.CrossProduct(xprod, tan);
+            Vector3d y = Vector3d.CrossProduct(xprod, tan);
+            if (xprod.IsTiny() || !y.Unitize())
+                throw new InvalidOperationException($"{this}: the orientation vector is zero or parallel to the curve at parameter {t:0.###}.");
+
+            return y;
+        }
+
+        /// <summary>
+        /// Default orientation of a curve, relative to a reference plane (the world XY plane, or a
+        /// construction plane). Straight: the reference's Z, or its Y for a curve along its Z.
+        /// Planar: a PlanarOrientation in the curve's plane, on the side that points along the
+        /// reference's Z the most. Double-curved: an RMF that starts like a straight one.
+        /// </summary>
+        /// <param name="alongNormal">For a planar curve, use the normal of its plane instead.</param>
+        public static CrossSectionOrientation CreateDefault(Curve curve, Plane reference, double tolerance, bool alongNormal = false)
+        {
+            if (TryGetCurvePlane(curve, tolerance, out Plane plane))
+            {
+                if (alongNormal)
+                {
+                    // Towards the reference's Z; for a curve plane upright on the reference, its Y, then X
+                    double side = new[] { reference.ZAxis, reference.YAxis, reference.XAxis }
+                        .Select(v => v * plane.Normal).First(d => Math.Abs(d) > 1e-3);
+                    return new VectorOrientation(side < 0 ? -plane.Normal : plane.Normal);
+                }
+
+                double up = new PlanarOrientation(plane)
+                    .GetOrientations(curve, curve.DivideByCount(16, true)).Sum(y => y * reference.ZAxis);
+                if (up < -tolerance || (Math.Abs(up) <= tolerance && plane.Normal * reference.ZAxis < 0))
+                    plane.Flip();
+                return new PlanarOrientation(plane);
+            }
+
+            var start = curve.TangentAtStart.IsParallelTo(reference.ZAxis, 1e-3) != 0 ? reference.YAxis : reference.ZAxis;
+            return curve.IsLinear(tolerance) ? new VectorOrientation(start) : new RmfOrientation(start);
+        }
+
+        /// <summary>
+        /// Orientation of a curve from the section's Y-axis at its start. Planar: a
+        /// PlanarOrientation in the curve's plane, or the plane's normal if the Y-axis is nearer to
+        /// that. Straight: the Y-axis. Double-curved: an RMF from it.
+        /// </summary>
+        /// <param name="start">Plane with the section's Y-axis on its Y-axis. Its X-axis (the curve's
+        /// old direction) is used if the curve now runs along the Y-axis.</param>
+        public static CrossSectionOrientation FromStartPlane(Curve curve, Plane start, double tolerance)
+        {
+            var y = curve.TangentAtStart.IsParallelTo(start.YAxis, 1e-3) != 0 ? start.XAxis : start.YAxis;
+
+            if (TryGetCurvePlane(curve, tolerance, out Plane plane))
+            {
+                double across = y * plane.Normal;
+                double along = y * new PlanarOrientation(plane).GetOrientation(curve, curve.Domain.Min);
+
+                if (Math.Abs(across) > Math.Abs(along))
+                    return new VectorOrientation(across < 0 ? -plane.Normal : plane.Normal);
+
+                if (along < 0) plane.Flip();
+                return new PlanarOrientation(plane);
+            }
+
+            return curve.IsLinear(tolerance) ? new VectorOrientation(y) : new RmfOrientation(y);
+        }
+
+        /// <summary>
+        /// The plane of a planar curve. False for a straight curve, which has no single plane.
+        /// </summary>
+        public static bool TryGetCurvePlane(Curve curve, double tolerance, out Plane plane)
+        {
+            plane = Plane.Unset;
+            return !curve.IsLinear(tolerance) && curve.TryGetPlane(out plane, tolerance);
         }
     }
 

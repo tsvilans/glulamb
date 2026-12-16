@@ -147,12 +147,7 @@ namespace GluLamb.GH.Components
         {
             if (input == null || input.Count < 1)
             {
-                if (curve.IsPlanar(Rhino.RhinoDoc.ActiveDoc.ModelAbsoluteTolerance))
-                {
-                    curve.TryGetPlane(out Plane plane, Rhino.RhinoDoc.ActiveDoc.ModelAbsoluteTolerance);
-                    return new PlanarOrientation(plane);
-                }
-                return new RmfOrientation();
+                return DefaultOrientation(curve);
             }
             if (input.Count == 1)
             {
@@ -248,13 +243,14 @@ namespace GluLamb.GH.Components
                 return new VectorListOrientation(curve, parameters, vectors);
             }
 
-            if (curve.IsPlanar())
-            {
-                curve.TryGetPlane(out Plane plane);
-                return new PlanarOrientation(plane);
-            }
-            return new RmfOrientation();
+            return DefaultOrientation(curve);
         }
+
+        /// <summary>
+        /// Relative to the world, so a definition doesn't depend on the active viewport.
+        /// </summary>
+        private static CrossSectionOrientation DefaultOrientation(Curve curve) =>
+            CrossSectionOrientation.CreateDefault(curve, Plane.WorldXY, RhinoDoc.ActiveDoc.ModelAbsoluteTolerance);
 
         protected GlulamData ParseGlulamData(object input)
         {
@@ -324,7 +320,8 @@ namespace GluLamb.GH.Components
             {
                 if (crv.IsLinear() && crv.TangentAtStart.IsParallelTo((Vector3d)vectorOrientation.GetDriver()) != 0)
                 {
-                    orientation = new VectorOrientation(Vector3d.YAxis);
+                    orientation = new VectorOrientation(
+                        crv.TangentAtStart.IsParallelTo(Vector3d.YAxis) != 0 ? Vector3d.ZAxis : Vector3d.YAxis);
                 }
             }
 

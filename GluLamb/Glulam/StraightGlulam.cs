@@ -91,7 +91,8 @@ namespace GluLamb
 
             Plane p;
             Centreline.PerpendicularFrameAt(Centreline.Domain.Min, out p);
-            Orientation = new VectorOrientation(Vector3d.ZAxis);
+            Orientation = new VectorOrientation(
+                Centreline.TangentAtStart.IsParallelTo(Vector3d.ZAxis, 1e-3) != 0 ? Vector3d.YAxis : Vector3d.ZAxis);
         }
 
         public override void GenerateCrossSectionPlanes(int N, out Plane[] planes, out double[] t, GlulamData.Interpolation interpolation = GlulamData.Interpolation.LINEAR)

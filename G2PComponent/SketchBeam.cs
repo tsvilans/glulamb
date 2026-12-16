@@ -152,68 +152,6 @@ namespace G2PComponents
             return id;
         }
 
-        /// <summary>
-        /// Orientation of a new beam, relative to a construction plane. Straight: up (the CPlane's
-        /// Z), or its Y for a beam along its Z. Planar: a PlanarOrientation in the curve's plane, on
-        /// the side that points up the most, or the normal of the curve's plane. Double-curved: an
-        /// RMF that starts up.
-        /// </summary>
-        public static CrossSectionOrientation DefaultOrientation(Curve curve, Plane cplane, PlanarMode mode, double tolerance)
-        {
-            if (TryGetCurvePlane(curve, tolerance, out Plane plane))
-            {
-                if (mode == PlanarMode.Normal)
-                {
-                    // Towards the CPlane's Z; for a curve plane upright on the CPlane, its Y, then X
-                    double side = new[] { cplane.ZAxis, cplane.YAxis, cplane.XAxis }
-                        .Select(v => v * plane.Normal).First(d => Math.Abs(d) > 1e-3);
-                    return new VectorOrientation(side < 0 ? -plane.Normal : plane.Normal);
-                }
-
-                double up = new PlanarOrientation(plane)
-                    .GetOrientations(curve, curve.DivideByCount(16, true)).Sum(y => y * cplane.ZAxis);
-                if (up < -tolerance || (Math.Abs(up) <= tolerance && plane.Normal * cplane.ZAxis < 0))
-                    plane.Flip();
-                return new PlanarOrientation(plane);
-            }
-
-            var start = curve.TangentAtStart.IsParallelTo(cplane.ZAxis, 1e-3) != 0 ? cplane.YAxis : cplane.ZAxis;
-            return curve.IsLinear(tolerance) ? new VectorOrientation(start) : new RmfOrientation(start);
-        }
-
-        /// <summary>
-        /// Orientation of an existing beam, from its label's Y-axis. For a planar curve: a
-        /// PlanarOrientation in the curve's plane, or its normal if the label's Y is nearer to that.
-        /// </summary>
-        public static CrossSectionOrientation LabelOrientation(Curve curve, Plane label, double tolerance)
-        {
-            // If the axis was turned onto the label's Y, the old X is across it
-            var y = curve.TangentAtStart.IsParallelTo(label.YAxis, 1e-3) != 0 ? label.XAxis : label.YAxis;
-
-            if (TryGetCurvePlane(curve, tolerance, out Plane plane))
-            {
-                double across = y * plane.Normal;
-                double along = y * new PlanarOrientation(plane).GetOrientation(curve, curve.Domain.Min);
-
-                if (Math.Abs(across) > Math.Abs(along))
-                    return new VectorOrientation(across < 0 ? -plane.Normal : plane.Normal);
-
-                if (along < 0) plane.Flip();
-                return new PlanarOrientation(plane);
-            }
-
-            return curve.IsLinear(tolerance) ? new VectorOrientation(y) : new RmfOrientation(y);
-        }
-
-        /// <summary>
-        /// The plane of a planar curve that isn't straight.
-        /// </summary>
-        public static bool TryGetCurvePlane(Curve curve, double tolerance, out Plane plane)
-        {
-            plane = Plane.Unset;
-            return !curve.IsLinear(tolerance) && curve.TryGetPlane(out plane, tolerance);
-        }
-
         public static Plane ActiveCPlane(RhinoDoc doc) =>
             doc.Views.ActiveView?.ActiveViewport.ConstructionPlane() ?? Plane.WorldXY;
 
